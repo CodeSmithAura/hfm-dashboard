@@ -1,13 +1,14 @@
 # Status (update as things change)
 
-Last updated: 8 Dec 2026 (slice 21 built: certificate validity check, 943 tests passing; awaiting review)
+Last updated: 8 Dec 2026 (slice 21 certificate check merged, 0.2.0; Q66 confirmed; dashboard sharing advice)
 
 ## Plan
 - Target go-live: 30 Nov 2026 (production), with shadow mode from 26 Nov.
 - Live schedule with forecast dates: `docs/delivery_plan.xlsx` (dates recalculate from actuals).
 - Build: slices 1-14 done and merged (collectors, poll loop, history, notices, email, dashboard);
   slices 17 (Windows service, smoke-tested) and 18 (maintenance file) merged 19 Nov (#9, #10).
-  Slice 19 (NONPROD-only, domain user service account) 23 Nov. Remaining: 16 login probe, 15 HTTPS + login.
+  Slice 19 (NONPROD-only, domain user service account) 23 Nov; slice 20 (install hardening) 24 Nov;
+  slice 21 (certificate validity check, Q66) 8 Dec. Remaining: 16 login probe, 15 HTTPS + login.
 - Monitoring server (A06) provided 19 Nov. 23 Nov: production access delayed; the client gave access
   to NONPROD only, with an ordinary domain user account instead of the gMSA (interim, D33 / D34, Q64).
   Nothing has run against a real server yet; A09-A11 still open; design sign-off A12 open.
@@ -293,8 +294,15 @@ Last updated: 8 Dec 2026 (slice 21 built: certificate validity check, 943 tests 
   - Runbook: prerequisites (root certificates in the machine store), owners.yaml, troubleshooting rows.
   - Smoke-tested with the real adapters against invented hosts (one poll, clean Unknown reasons).
     Not run against a real endpoint yet: next server visit.
+  - Version 0.2.0 (`cryptography` now a direct dependency). Sketch committed `86142c9` (pull request
+    #16); slice committed `65d20e0`, merged into `main` (pull request #17, `e71fe55`).
+  - Q66 follow-up 8 Dec (user): the SMTP relay stays reported, not scored; reminder timings confirmed
+    (every 7 days, daily in the last 7 days and while invalid). rules.yaml basis comments changed to
+    CONFIRMED, query log updated (`772aca0` on `docs/q66-confirmations`, pull request to merge).
 
-- Slices 1-14 and 17-19 plus the D35 fix are in `main` (latest merge: pull request #14, `494f1ee`, 24 Nov). Merges use merge
+### Git
+- Slices 1-14 and 17-21 plus the D35 fix are in `main` (latest merge: pull request #17, `e71fe55`,
+  8 Dec). Open: `docs/q66-confirmations` (comments and docs only). Merges use merge
   commits so each slice commit stays visible.
 - Each new slice branches off `main` and merges back after review. Commit only after review.
 - No GitHub CLI on this workstation: pull requests are opened from a pre-filled compare link.
@@ -321,6 +329,14 @@ is domain-joined. Consequences and mitigations until then:
   `monitoring.dashboard_bind: localhost`, or allow only trusted admin machines in the firewall.
   HTTPS + Windows login is a stated requirement: needed before go-live on 30 Nov, or accepted
   explicitly as a shadow-mode-only gap.
+- Sharing the dashboard URL with others (advice given 8 Dec; no code change needed): on the
+  monitoring server set `monitoring.dashboard_bind` to `0.0.0.0` (or the server's own address) and
+  `dashboard_port`; add an inbound Windows Firewall rule for that port limited with `-RemoteAddress`
+  to the trusted admin / application-team subnets; restart the service; check
+  `http://<monitor host>:<port>/healthz` from another machine (failing only from outside = a network
+  firewall between subnets, request to infrastructure); share `http://<monitor host>:<port>/env/<ENV>`
+  (a DNS name or alias, not the address). Optional: the same URL in `notices.dashboard_url` puts the
+  link into notice emails. Real names and ports only in environments.yaml on the server.
 - Maintenance windows cannot be entered on the dashboard. Mitigation in place (slice 18): the
   monitoring team writes them into `config/maintenance.yaml` on the server (process to agree, Q63).
 
@@ -405,7 +421,7 @@ Design:
 4. Slice 16: login probe (Playwright) once the test user exists (A11 / Q20); decide first how a failed
    login step (page loads, login rejected) is scored - not covered by rules.yaml yet.
 5. Slice 15: HTTPS, AD login, maintenance form - when its inputs arrive (see above).
-5a. Slice 21 built (awaiting review / merge): on the server, deploy with the new rules.yaml, check
+5a. Slice 21 merged (0.2.0, `e71fe55`): on the server, deploy with the new rules.yaml, check
     the certificate panel for NONPROD (SQL Server certificate: self-generated or configured?), import
     missing root certificates if any show "not trusted". Tell the application team the scoring
     consequences (Amber up to 30 days before expiry; expired user-URL / SQL certificate caps at 0%).
@@ -428,7 +444,7 @@ Design:
 - Always deploy `config/rules.yaml` together with the code (new keys are required at start-up).
 - 23 Nov: the monitoring server cannot reach PyPI (SSL error on `pip install .`): install offline from
   a wheelhouse built on the workstation (runbook step 3b; verified here with `--no-index` into a
-  fresh venv). Offline upgrades need `--force-reinstall` while the version stays 0.1.0.
+  fresh venv). Offline: `--force-reinstall` is needed only to reinstall the same version (now 0.2.0).
 - Python 3.12 for all users on the monitoring server; service account (gMSA planned, interim domain
   user with `--ask-password`, D33) - install grants Log on as a service; install steps in
   `docs/service_install.md`. Shadow mode: owners.yaml lists only the monitoring team.
