@@ -1,6 +1,6 @@
 # Status (update as things change)
 
-Last updated: 24 Nov 2026 (NONPROD running on the monitoring server, 85%; install hardening slice 20)
+Last updated: 8 Dec 2026 (slice 21 sketched: certificate validity check; scope decided Q66)
 
 ## Plan
 - Target go-live: 30 Nov 2026 (production), with shadow mode from 26 Nov.
@@ -303,6 +303,73 @@ is domain-joined. Consequences and mitigations until then:
 - Maintenance windows cannot be entered on the dashboard. Mitigation in place (slice 18): the
   monitoring team writes them into `config/maintenance.yaml` on the server (process to agree, Q63).
 
+### Slice 21 sketch: certificate validity check (planned 8 Dec; scope decided Q66)
+Raised in a discussion with the user: check that TLS certificates are valid and warn before they expire.
+Decided 8 Dec (Q66): every TLS endpoint, warn 30 days ahead, counted in the stability score, owner and
+notice recipients configured per certificate.
+
+Today (no change yet): every TLS connection verifies the certificate against the Windows store (URL
+probes, WebLogic REST, SMTP STARTTLS, WinRM if SSL; SQL Server only where `trust_server_certificate:
+false`). Gaps:
+- No early warning: an expiring certificate is seen only once a connection fails.
+- A failure is Unknown ("TLS / certificate problem", D26), so it drops out of the score and only
+  raises the 'cannot monitor' warning after 15 min.
+- The per-node probes go straight to the managed servers over http (Q58), so they never see the
+  certificate users get from the load balancer / OHS. There is no PROD load balancer URL yet (Q17).
+
+Design:
+- New check type `certificate`, read-only, run once a day per endpoint (own scheduler job, not every
+  poll); the last result is folded into every poll like any other check.
+- Fetch: a TLS handshake with verification off, so that an expired or untrusted certificate can still
+  be read, then a separate check against the Windows store (truststore) for trust and host name.
+  Parse with `cryptography` (already installed via pypsrp; becomes a direct dependency). Read: not
+  after / not before (UTC), subject and SAN, issuer, trusted yes/no, host name matches yes/no.
+- Endpoints and where each one is scored (component / nodes in rules.yaml, same pattern as
+  `url_probe:<name>`; an environment may leave an endpoint out, then it is not expected):
+  | Certificate | Read by | Scored on |
+  |---|---|---|
+  | `certificate:user_url` (load balancer / OHS URL) | https handshake | `ohs_load_balancer`, both web nodes |
+  | `certificate:weblogic_admin` | https handshake | `admin_server`, web node 1 |
+  | `certificate:<probe>` (managed servers, only if `url_probes.scheme: https`, Q58) | same port as the probe | the probe's component and node |
+  | `certificate:sql_server` | WinRM on the DB node, read-only (registry `SuperSocketNetLib` thumbprint + `Cert:\LocalMachine\My`); TLS sits inside the TDS pre-login, so a plain handshake does not work | `sql_server`, DB node |
+  | `certificate:winrm` (only if `winrm.use_ssl: true`) | https handshake per node | every component on that node (like `disk`) |
+  | `certificate:smtp_relay` | STARTTLS | no HFM component: proposed shown and noticed but not scored (to confirm) |
+- Status: valid and more than 30 days left = Up; 30 days or less = Degraded; expired, not yet valid,
+  untrusted or host-name mismatch = Down; endpoint unreachable = Unknown (as D26).
+- Scoring consequences (to tell the application team):
+  - A certificate inside 30 days makes its nodes Degraded, so the score drops (Amber) for up to 30
+    days until it is renewed.
+  - An expired user-URL certificate makes both OHS nodes Down: hard-dependency cap, overall 0% Red.
+    That is right, because browsers block every user.
+  - An expired SQL Server certificate also caps at 0%, because `sql_server` is a hard dependency.
+    Proposed key `expired_status` (default `down`) so that this can be set per endpoint if HFM keeps
+    working with it.
+- rules.yaml `checks.certificate` (CONFIRMED Q66 for scope / 30 days, ASSUMED Q66 for the rest):
+  `degraded_if_expires_within_days: 30`; `expired_status: down`; `check_interval_hours: 24`;
+  `timeout_seconds: 10`; `remind_every_days: 7` and `remind_daily_within_days: 7`; and
+  `certificate:<name>` added to the components' `checks` lists.
+- Owners and notices (configurable, Q66): owners.yaml gets a `certificates:` section, certificate
+  name -> owners (and optional managers). If a certificate is not listed, the owners of its scored
+  component get the notice; for the relay, the monitoring team. Certificate notices are sent even
+  though `notify_on_degraded` is false: first notice on entering the 30-day window, reminders as
+  above, escalation to managers when expired, recovery notice when a new certificate is found. Body:
+  endpoint (placeholder name), expires on (UTC), days left, issuer, subject, what failed.
+- environments.yaml (template): `certificates:` per environment, name -> target by reference to
+  existing keys (`load_balancer.url`, `weblogic.admin_url`, `sql`, `winrm`, `notices.smtp_relay`) - no
+  new host names, placeholders only; cross-checked against rules.yaml at start-up (hard rule 6).
+- Dashboard: certificate panel (endpoint, expires on, days left, issuer, status) plus the usual cell
+  status on the scored component.
+- Code: port `ports/certificates.py`; adapters `adapters/tls_certificate.py` (handshake / STARTTLS)
+  and a WinRM script for the SQL certificate; fakes; collector `app/certificate_collector.py`; domain
+  `CertificateObservation` -> evaluation (pure, days left from the poll time in UTC); notice engine
+  extension for certificate notices.
+- Tests: certificates generated in the tests (invented `*.example.test` names): valid, 31 / 30 / 0
+  days left, expired, not yet valid, self-signed / untrusted, host-name mismatch; a local TLS test
+  server (also STARTTLS); scoring cases (Degraded node share, user-URL cap, SQL cap, `expired_status`);
+  notice timings and owner fallback; one test for every new rules.yaml / owners.yaml key.
+- Still needed: Q17 (PROD load balancer URL), Q65 (PROD SQL certificate), certificate owners for
+  owners.yaml on the server; confirm the relay exception. Size estimate: 2-3 days.
+
 ### Next steps (resume here)
 1. NONPROD on the monitoring server (running as the AD account, 85% Amber, WinRM and SQL Up): settle
    the HFM Web probe path (HTTP 500 at `/hfmadf/`); WebLogic once the Monitor user arrives (A09; step 6
@@ -317,6 +384,8 @@ is domain-joined. Consequences and mitigations until then:
 4. Slice 16: login probe (Playwright) once the test user exists (A11 / Q20); decide first how a failed
    login step (page loads, login rejected) is scored - not covered by rules.yaml yet.
 5. Slice 15: HTTPS, AD login, maintenance form - when its inputs arrive (see above).
+5a. Slice 21: certificate validity check (sketch above; scope decided Q66) - ready to build; confirm
+    the relay exception and tell the application team about the scoring consequences.
 6. Tell the application team: with the assumed weights (Q26) one HFM node down = 94.67% Amber, Admin
    Server down = 96% Green; today's production disk levels (Q52) start the score at 88% Amber.
 7. Chase high-priority answers: Q57 (load-balancer probe scoring), Q61 (notice rules, esp. whether one
