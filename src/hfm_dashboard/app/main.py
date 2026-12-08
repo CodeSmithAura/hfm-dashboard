@@ -87,6 +87,11 @@ def summarise(s: PollSnapshot) -> list[str]:
     for r in s.load_balancer:
         if r.status is not Status.UP:
             lines.append(f"  load balancer {r.check}: {r.status.value.upper()} - {r.detail} (not scored, Q57)")
+    for c in s.certificates:       # every certificate, so the report-only SMTP relay is visible too
+        if c.status is not Status.UP:
+            where = f" {c.node}" if c.node else ""
+            lines.append(f"  certificate {c.certificate}{where}: {c.status.value.upper()} - {c.detail}"
+                         f"{'' if c.scored else ' (not scored)'}")
     if s.collector_errors:
         lines.append(f"  collector errors: {', '.join(s.collector_errors)}")
     for n in s.notices:

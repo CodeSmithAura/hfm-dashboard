@@ -142,3 +142,51 @@ class TestRestartGuidance:
     def test_durations(self, owners, repo_rules, prod):
         m = compose(notice(at=SINCE + timedelta(minutes=15)), owners, repo_rules, prod)
         assert "(15 min ago)" in m.body
+
+
+class TestCertificateNotices:
+    """Certificate notice recipients and text (Q66, D37)."""
+
+    @staticmethod
+    def cert(kind=NoticeKind.CERT_EXPIRING, certificate="sql_server", nodes=("db_node_01",), escalate=False,
+             days=12, details=("db_node_01: expires on 2026-12-20 (12 day(s) left, warning at 30)",)):
+        return Notice(kind, "PROD", f"certificate:{certificate}", "Certificate - SQL Server", NOW, SINCE, nodes,
+                      len(nodes) or 1, kind is NoticeKind.CERT_INVALID, escalate, False, (), details, days)
+
+    def test_listed_certificate_owners(self, repo_rules, prod):
+        from hfm_dashboard.domain.owners import Contacts, OwnersConfig
+        o = OwnersConfig(monitoring_team=["m@example.test"],
+                         certificates={"sql_server": Contacts(owners=["pki@example.test"],
+                                                              managers=["pki-lead@example.test"])})
+        m = compose(self.cert(), o, repo_rules, prod)
+        assert m.to == ("pki@example.test",) and m.cc == ()
+        m = compose(self.cert(NoticeKind.CERT_INVALID, escalate=True), o, repo_rules, prod)
+        assert m.cc == ("pki-lead@example.test",)
+
+    def test_falls_back_to_component_owners(self, owners, repo_rules, prod):
+        m = compose(self.cert(), owners, repo_rules, prod)
+        assert m.to == ("dba-team@example.test",)
+
+    def test_owners_of_every_component_merged(self, owners, repo_rules, prod):
+        n = self.cert(certificate="winrm", nodes=("db_node_01", "hfm_node_01"))
+        assert compose(n, owners, repo_rules, prod).to == ("dba-team@example.test", "epm-support@example.test",
+                                                            "hfm-team@example.test")
+
+    def test_relay_goes_to_monitoring_team(self, owners, repo_rules, prod):
+        n = self.cert(certificate="smtp_relay", nodes=(), details=("smtp_relay: expires on 2026-12-20",))
+        m = compose(n, owners, repo_rules, prod)
+        assert m.to == ("monitoring-team@example.test",)
+        assert "smtp-relay.example.test" not in m.body and "not scored (reported only)" in m.body
+
+    def test_expiring_text(self, owners, repo_rules, prod):
+        m = compose(self.cert(), owners, repo_rules, prod)
+        assert m.subject == "[HFM PROD] CERTIFICATE EXPIRING: SQL Server - expires in 12 day(s)"
+        assert "Counts for:  SQL Server (stability score)" in m.body
+        assert "db_node_01 (db-node-01.example.test): expires on 2026-12-20" in m.body
+        assert "every 24 hours" in m.body and "Restart guidance" not in m.body
+
+    def test_invalid_and_renewed_text(self, owners, repo_rules, prod):
+        m = compose(self.cert(NoticeKind.CERT_INVALID, escalate=True), owners, repo_rules, prod)
+        assert m.subject.startswith("[HFM PROD] CERTIFICATE INVALID") and "managers copied" in m.body
+        m = compose(self.cert(NoticeKind.CERT_RENEWED, nodes=()), owners, repo_rules, prod)
+        assert "CERTIFICATE RENEWED" in m.subject and "What to do" not in m.body

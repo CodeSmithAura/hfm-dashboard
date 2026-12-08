@@ -64,3 +64,22 @@ def test_monitoring_team_required(repo_rules):
 def test_unknown_key(repo_rules):
     with pytest.raises(OwnersError, match="pagers"):
         parse_owners(TEMPLATE + 'pagers: []\n', repo_rules)
+
+
+def test_certificate_owners_in_template(repo_rules):
+    owners = parse_owners(TEMPLATE, repo_rules)
+    c = owners.contacts_for_certificate("load_balancer", ["ohs_load_balancer"])
+    assert c.owners == ["web-infrastructure@example.test"] and c.managers == ["infrastructure-manager@example.test"]
+
+
+def test_certificate_falls_back_to_component_owners(repo_rules):
+    owners = parse_owners(TEMPLATE, repo_rules)
+    c = owners.contacts_for_certificate("sql_server", ["sql_server"])
+    assert c.owners == ["dba-team@example.test"] and c.managers == ["dba-manager@example.test"]
+    assert owners.contacts_for_certificate("smtp_relay", []) is None
+
+
+def test_unknown_certificate(repo_rules):
+    text = TEMPLATE.replace("certificates:\n", 'certificates:\n  mainframe:\n    owners: ["x@example.test"]\n')
+    with pytest.raises(OwnersError, match="certificates.mainframe: unknown certificate"):
+        parse_owners(text, repo_rules)

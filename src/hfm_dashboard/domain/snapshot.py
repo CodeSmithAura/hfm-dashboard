@@ -15,6 +15,7 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from datetime import datetime
 
+from hfm_dashboard.domain.certificates import expected_certificate_checks
 from hfm_dashboard.domain.environment import Environment
 from hfm_dashboard.domain.rules import Rules
 from hfm_dashboard.domain.status import CheckResult, NodeState, Status, advance, worst
@@ -22,10 +23,19 @@ from hfm_dashboard.domain.status import CheckResult, NodeState, Status, advance,
 NodeKey = tuple[str, str]   # (component, node)
 
 
-def expected_checks(env: Environment, rules: Rules) -> dict[NodeKey, tuple[str, ...]]:
-    """Every (component, node) monitored in this environment and the checks expected on it."""
+def expected_checks(env: Environment, rules: Rules, certificates: bool = True) -> dict[NodeKey, tuple[str, ...]]:
+    """Every (component, node) monitored in this environment and the checks expected on it.
+
+    A ``certificate:<name>`` check is expected only where that endpoint uses TLS in this environment
+    (D37), and not at all when ``certificates`` is False (a poller built without a certificate source).
+    """
+    def checks_of(comp) -> tuple[str, ...]:
+        if not certificates:
+            return tuple(c for c in comp.checks if not c.startswith("certificate:"))
+        return expected_certificate_checks(env, tuple(comp.checks))
+
     return {
-        (cid, node): tuple(comp.checks)
+        (cid, node): checks_of(comp)
         for cid, comp in rules.enabled_components().items()
         for node in env.nodes_of(cid, rules)
     }

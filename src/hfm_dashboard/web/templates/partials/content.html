@@ -152,5 +152,20 @@
       </div>
       {% endfor %}
     </section>
+
+    <section class="panel" aria-label="Certificates">
+      <h2 class="h">Certificates</h2>
+      <p class="muted small">{{ view.certificates_note }}</p>
+      {% for c in view.certificates %}
+      <div class="check">
+        <div><b>{{ c.name }}</b>{% if c.node_label %} · {{ c.node_label }}{% endif %}
+          <div class="muted small">{{ c.detail }}</div>
+          {% if c.issuer %}<div class="muted small">Issuer: {{ c.issuer }}</div>{% endif %}
+          {% if c.checked_at %}<div class="muted small">Read <time datetime="{{ c.checked_at }}" data-local>{{ c.checked_at }}</time>{% if not c.scored %} · not scored{% endif %}</div>{% endif %}
+        </div>
+        <span class="chip s-{{ c.status }}">{{ c.status_label }}</span>
+      </div>
+      {% endfor %}
+    </section>
   </div>
 </div>

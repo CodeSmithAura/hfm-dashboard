@@ -200,6 +200,12 @@ environments:
       synthetic_test_user: "hfm-mon/NONPROD/synthetic-user"
       new_relic_api_key: "hfm-mon/NONPROD/newrelic"
 
+# TLS certificates (rules.yaml checks.certificate, D37) need no settings here: the monitor reads the
+# certificate of every endpoint above that uses TLS - load_balancer.url and weblogic.admin_url when
+# https, the managed servers when url_probes.scheme is https, WinRM when use_ssl is true, the SQL
+# Server (over WinRM) and the SMTP relay when starttls is true. Trust and host name are checked only
+# where cert_validation is on / trust_server_certificate is false. Owners per certificate: owners.yaml.
+
 monitoring:
   monitor_host: "{{MONITOR_HOST}}"
   dashboard_bind: "{{DASHBOARD_BIND}}"   # interface the dashboard listens on

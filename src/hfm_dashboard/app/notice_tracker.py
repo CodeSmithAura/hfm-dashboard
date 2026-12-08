@@ -10,10 +10,12 @@ delivery. Neither history nor delivery problems ever stop polling.
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from datetime import datetime
 
-from hfm_dashboard.domain.notices import ComponentNoticeState, Notice, evaluate_notices
+from hfm_dashboard.domain.certificate_notices import evaluate_certificate_notices
+from hfm_dashboard.domain.certificates import CertificateReport
+from hfm_dashboard.domain.notices import CERTIFICATE_PREFIX, ComponentNoticeState, Notice, evaluate_notices
 from hfm_dashboard.domain.rules import Rules
 from hfm_dashboard.domain.snapshot import NodeKey
 from hfm_dashboard.domain.status import NodeState, Status
@@ -59,17 +61,27 @@ class NoticeTracker:
         except Exception as exc:  # noqa: BLE001 - start without notice history rather than not at all
             log.error("%s: could not restore notice states (%s)", self.environment, type(exc).__name__)
             return {}
-        return {c: s for c, s in saved.items() if c in self._rules.enabled_components()}
+        return {c: s for c, s in saved.items()
+                if c in self._rules.enabled_components() or c.startswith(CERTIFICATE_PREFIX)}
 
     def process(self, at: datetime, node_states: Mapping[NodeKey, NodeState],
-                component_status: Mapping[str, Status]) -> list[Notice]:
+                component_status: Mapping[str, Status],
+                certificates: Sequence[CertificateReport] | None = None) -> list[Notice]:
+        """``certificates`` None: no certificate reading this poll; their notice states are kept."""
         try:
             windows = self._maintenance.windows(self.environment, at)
         except Exception as exc:  # noqa: BLE001 - unknown maintenance: notify rather than stay silent
             log.error("%s: could not read maintenance windows (%s)", self.environment, type(exc).__name__)
             windows = []
-        self._states, notices = evaluate_notices(self.environment, self._states, node_states,
-                                                 component_status, self._rules, at, windows)
+        cert_states = {k: s for k, s in self._states.items() if k.startswith(CERTIFICATE_PREFIX)}
+        comp_states = {k: s for k, s in self._states.items() if not k.startswith(CERTIFICATE_PREFIX)}
+        comp_states, notices = evaluate_notices(self.environment, comp_states, node_states,
+                                                component_status, self._rules, at, windows)
+        if certificates is not None:
+            cert_states, cert_notices = evaluate_certificate_notices(self.environment, cert_states, certificates,
+                                                                     self._rules, at)
+            notices += cert_notices
+        self._states = {**comp_states, **cert_states}
         delivered, note = self._hand_over(notices)
         if self._history is not None:
             try:
