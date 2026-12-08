@@ -207,3 +207,81 @@ class TestMonitorService:
     def test_stop_timeout_above_every_check_timeout(self, rules_dict):
         rules_dict["monitor_service"]["stop_timeout_seconds"] = 60   # url_probe timeout is 60
         invalid(rules_dict, "stop_timeout_seconds must be above every check timeout")
+
+
+class TestCertificateRules:
+    """checks.certificate and the certificate notice keys (Q66, D37)."""
+
+    def test_shipped_values(self, repo_rules):
+        c = repo_rules.checks.certificate
+        assert (c.degraded_if_expires_within_days, c.expired_status, c.expired_status_overrides) == (30, "down", {})
+        assert (c.check_interval_hours, c.retry_failed_after_minutes, c.timeout_seconds) == (24, 15, 10)
+        n = repo_rules.notices
+        assert (n.certificate_reminder_every_days, n.certificate_reminder_every_days_near_expiry,
+                n.certificate_near_expiry_days) == (7, 1, 7)
+
+    def test_shipped_components_name_every_scored_certificate(self, repo_rules):
+        refs = {r for c in repo_rules.enabled_components().values() for r in c.checks if r.startswith("certificate:")}
+        assert refs == {f"certificate:{n}" for n in
+                        ("load_balancer", "weblogic_admin", "managed_server", "winrm", "sql_server")}
+        assert all("certificate:winrm" in c.checks for c in repo_rules.enabled_components().values())
+
+    @pytest.mark.parametrize("key", ["degraded_if_expires_within_days", "expired_status", "check_interval_hours",
+                                     "retry_failed_after_minutes", "timeout_seconds"])
+    def test_required(self, rules_dict, key):
+        del rules_dict["checks"]["certificate"][key]
+        invalid(rules_dict, key)
+
+    @pytest.mark.parametrize("key", ["certificate_reminder_every_days", "certificate_reminder_every_days_near_expiry",
+                                     "certificate_near_expiry_days"])
+    def test_notice_keys_required(self, rules_dict, key):
+        del rules_dict["notices"][key]
+        invalid(rules_dict, key)
+
+    def test_unknown_key_refused(self, rules_dict):
+        rules_dict["checks"]["certificate"]["warn_days"] = 1
+        invalid(rules_dict, "warn_days")
+
+    def test_expired_status_values(self, rules_dict):
+        rules_dict["checks"]["certificate"]["expired_status"] = "up"
+        invalid(rules_dict, "expired_status")
+
+    def test_override_needs_known_certificate(self, rules_dict):
+        rules_dict["checks"]["certificate"]["expired_status_overrides"] = {"mainframe": "degraded"}
+        invalid(rules_dict, "unknown certificate")
+
+    def test_timeout_against_poll_interval(self, rules_dict):
+        rules_dict["checks"]["certificate"]["timeout_seconds"] = 30
+        invalid(rules_dict, "2 x checks.certificate.timeout_seconds")
+
+    def test_stop_timeout_covers_certificate_reads(self, rules_dict):
+        rules_dict["checks"]["certificate"]["timeout_seconds"] = 25
+        rules_dict["monitor_service"]["stop_timeout_seconds"] = 45
+        invalid(rules_dict, "stop_timeout_seconds")
+
+    def test_near_expiry_interval_not_longer(self, rules_dict):
+        rules_dict["notices"]["certificate_reminder_every_days_near_expiry"] = 14
+        invalid(rules_dict, "near_expiry must not exceed")
+
+    def test_near_expiry_days_inside_window(self, rules_dict):
+        rules_dict["notices"]["certificate_near_expiry_days"] = 31
+        invalid(rules_dict, "certificate_near_expiry_days")
+
+    def test_unknown_certificate_reference(self, rules_dict):
+        rules_dict["components"]["db"]["checks"].append("certificate:mainframe")
+        invalid(rules_dict, "needs a certificate")
+
+    def test_smtp_relay_is_not_scored(self, rules_dict):
+        rules_dict["components"]["db"]["checks"].append("certificate:smtp_relay")
+        invalid(rules_dict, "needs a certificate")
+
+    def test_managed_server_needs_one_url_probe(self, rules_dict):
+        rules_dict["components"]["admin"]["checks"].append("certificate:managed_server")
+        invalid(rules_dict, "exactly one url_probe")
+        rules_dict["components"]["admin"]["checks"].remove("certificate:managed_server")
+        rules_dict["components"]["app"]["checks"].append("certificate:managed_server")
+        Rules.model_validate(rules_dict)
+
+    def test_sql_server_needs_windows_service(self, rules_dict):
+        rules_dict["components"]["app"]["checks"] = ["url_probe:web_login", "certificate:sql_server"]
+        invalid(rules_dict, "certificate:sql_server needs a windows_service")

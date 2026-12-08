@@ -8,6 +8,11 @@
 # managers: copied once a notice is escalated (rules.yaml escalate_to_manager_after_minutes)
 # default:  used for any enabled component not listed under components
 # monitoring_team: receives "cannot monitor" warnings (a node that could not be checked)
+# certificates: who owns each TLS certificate and gets its notices (expiring, invalid, renewed - Q66).
+#   Names: load_balancer, weblogic_admin, managed_server, winrm, sql_server, smtp_relay.
+#   A certificate not listed goes to the owners of the components it counts for (rules.yaml
+#   certificate:<name> checks); smtp_relay, which counts for none, goes to the monitoring team.
+#   Managers are copied once a certificate is invalid (expired, untrusted, wrong host name).
 #
 # Until owners.yaml exists the service still runs; notices are logged as "owner list missing".
 
@@ -16,6 +21,11 @@ monitoring_team: ["monitoring-team@example.test"]
 default:
   owners: ["epm-support@example.test"]
   managers: ["epm-manager@example.test"]
+
+certificates:
+  load_balancer:
+    owners: ["web-infrastructure@example.test"]
+    managers: ["infrastructure-manager@example.test"]
 
 components:
   sql_server:

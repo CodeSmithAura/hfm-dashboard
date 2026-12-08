@@ -68,6 +68,17 @@ checks:
     service_crash_event_ids: [7031, 7034, 7023, 7024]   # this component's service terminated unexpectedly / with an error
     unexpected_shutdown_event_ids: [6008, 41]           # unexpected shutdown / reboot of the whole server
 
+  certificate:                           # basis: scope, 30 days and scoring CONFIRMED Q66; the rest ASSUMED Q66
+    # Every TLS endpoint the monitor talks to (decision D37). Components name the ones that count in
+    # their score as certificate:<name> below; an endpoint that does not use TLS in an environment is
+    # simply not checked there. smtp_relay is always reported only (no HFM component).
+    degraded_if_expires_within_days: 30  # CONFIRMED Q66 - warn 30 days before expiry
+    expired_status: down                 # ASSUMED Q66 - expired = Down; not yet valid, untrusted, wrong host name = always Down
+    expired_status_overrides: {}         # ASSUMED Q66 - e.g. { sql_server: degraded } if HFM keeps working with it
+    check_interval_hours: 24             # ASSUMED Q66 - certificates are read once a day
+    retry_failed_after_minutes: 15       # ASSUMED Q66 - a certificate that could not be read is tried again sooner
+    timeout_seconds: 10                  # ASSUMED Q66 - per TLS handshake (two per certificate)
+
   # Flap protection: a node is only marked Down after this many consecutive failed polls
   confirm_down_after_consecutive_failures: 2   # basis: ASSUMED Q40
 
@@ -86,7 +97,7 @@ components:
   sql_server:
     display_name: "SQL Server"
     nodes: [db_node_01]
-    checks: [windows_service, sql_server, disk, event_log]
+    checks: [windows_service, sql_server, disk, event_log, certificate:sql_server, certificate:winrm]
     criticality: critical                # ASSUMED Q26
     hard_dependency: true                # ASSUMED Q28
     single_point_of_failure: true        # Q12 CONFIRMED by discovery: production and non-prod are standalone (no Always On, no failover cluster)
@@ -94,7 +105,7 @@ components:
   sql_agent:
     display_name: "SQL Server Agent"
     nodes: [db_node_01]
-    checks: [windows_service, disk, event_log]
+    checks: [windows_service, disk, event_log, certificate:winrm]
     criticality: medium                  # ASSUMED Q26 - runs backups and jobs; no direct user impact
                                          # Production Agent is set to Manual start (Auto in non-prod): flagged to the DBA
     hard_dependency: false
@@ -110,14 +121,15 @@ components:
   shared_services:
     display_name: "Foundation / Shared Services (Workspace)"
     nodes: [web_node_01, web_node_02]
-    checks: [windows_service, weblogic_server, url_probe:workspace_login, disk, event_log]   # service VERIFIED (discovery)
+    checks: [windows_service, weblogic_server, url_probe:workspace_login, disk, event_log,
+             certificate:managed_server, certificate:winrm]   # service VERIFIED (discovery)
     criticality: critical                # ASSUMED Q26
     hard_dependency: true                # ASSUMED Q28 - nobody can log in without it
 
   ohs_load_balancer:
     display_name: "Oracle HTTP Server / Load balancer"
     nodes: [web_node_01, web_node_02]
-    checks: [windows_service, disk, event_log]
+    checks: [windows_service, disk, event_log, certificate:load_balancer, certificate:winrm]
     lb_probe: true                       # CONFIRMED Q05 - also probe through the LB URL
     criticality: critical                # ASSUMED Q26
     hard_dependency: true                # ASSUMED Q28 - applies only when ALL nodes are down
@@ -125,14 +137,15 @@ components:
   epmhfm:
     display_name: "HFM Server (cluster)"
     nodes: [hfm_node_01, hfm_node_02, hfm_node_03]   # CONFIRMED Q09 - one cluster, all apps on every node
-    checks: [windows_service, disk, event_log]            # service HyS9FinancialManagementJavaServer_EPMHFM VERIFIED (non-prod)
+    checks: [windows_service, disk, event_log, certificate:winrm]   # service HyS9FinancialManagementJavaServer_EPMHFM VERIFIED (non-prod)
     criticality: critical                # ASSUMED Q26
     hard_dependency: false
 
   hfm_web:
     display_name: "HFM Web"
     nodes: [web_node_01, web_node_02]    # CONFIRMED Q06 - active-active
-    checks: [windows_service, url_probe:hfm_web, disk, event_log]   # service VERIFIED (discovery)
+    checks: [windows_service, url_probe:hfm_web, disk, event_log,
+             certificate:managed_server, certificate:winrm]   # service VERIFIED (discovery)
     # Note: production OHS routes /oracle-epm-fm-webservices to web node 2 only (Q50), so HFM web
     # services depend on that one node even though /hfmadf is balanced across both.
     criticality: high                    # ASSUMED Q26
@@ -140,7 +153,8 @@ components:
   fr_web:
     display_name: "Financial Reporting Web"
     nodes: [web_node_01, web_node_02]
-    checks: [windows_service, url_probe:fr_web, disk, event_log]    # service VERIFIED (discovery)
+    checks: [windows_service, url_probe:fr_web, disk, event_log,
+             certificate:managed_server, certificate:winrm]   # service VERIFIED (discovery)
     criticality: medium                  # ASSUMED Q26
 
   fr_rmi:
@@ -154,13 +168,13 @@ components:
   admin_server:
     display_name: "WebLogic Admin Server"
     nodes: [web_node_01]                 # CONFIRMED Q04, VERIFIED on production web node 1
-    checks: [windows_service, weblogic_server, disk, event_log]
+    checks: [windows_service, weblogic_server, disk, event_log, certificate:weblogic_admin, certificate:winrm]
     criticality: low                     # ASSUMED Q26 - control plane, no direct user impact
 
   ohs_node_manager:
     display_name: "WebLogic Node Manager (OHS domain)"   # discovery: only the OHS domain has a Node Manager service
     nodes: [web_node_01, web_node_02]
-    checks: [windows_service, disk, event_log]
+    checks: [windows_service, disk, event_log, certificate:winrm]
     criticality: low                     # CONFIRMED Q08 - manual mode, used for scripted startup
 
   # lcm: removed - no scheduled LCM jobs (CONFIRMED Q25)
@@ -202,6 +216,12 @@ notices:
   auto_restart: false                    # ASSUMED Q38 - notify only
   owners_file: owners.yaml               # filled from the owner list (Q32); kept out of the repository
   smtp_timeout_seconds: 20               # ASSUMED A13 - connection and send timeout for the SMTP relay
+  # Certificate notices (Q66): to the certificate's owners from owners.yaml 'certificates:' (default: the
+  # owners of the components it counts for; smtp_relay: the monitoring team). Sent although
+  # notify_on_degraded is false, not muted by maintenance windows; managers copied once it is invalid.
+  certificate_reminder_every_days: 7     # ASSUMED Q66 - while the certificate expires within the warning window
+  certificate_reminder_every_days_near_expiry: 1   # ASSUMED Q66 - in the last days, and while expired / invalid
+  certificate_near_expiry_days: 7        # ASSUMED Q66 - "last days" above
 
 close_calendar:                          # ASSUMED Q46 - which days use first_notice_after_minutes_close
   business_days_before_month_end: 2

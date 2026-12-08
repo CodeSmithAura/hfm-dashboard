@@ -126,6 +126,37 @@ class EventLogCheck(_Strict):
     unexpected_shutdown_event_ids: list[int]
 
 
+CertStatus = Literal["down", "degraded"]
+
+# Certificates that can be checked (decision D37). Scored ones are named in components' checks as
+# ``certificate:<name>``; ``smtp_relay`` belongs to no HFM component and is reported only.
+SCORED_CERTIFICATES = ("load_balancer", "weblogic_admin", "managed_server", "winrm", "sql_server")
+REPORT_ONLY_CERTIFICATES = ("smtp_relay",)
+CERTIFICATES = SCORED_CERTIFICATES + REPORT_ONLY_CERTIFICATES
+
+
+class CertificateCheck(_Strict):
+    """TLS certificate validity (Q66): expiry warning, expired / not yet valid / untrusted / wrong name."""
+
+    degraded_if_expires_within_days: int = Field(ge=1)
+    expired_status: CertStatus                                  # what an expired certificate counts as
+    expired_status_overrides: dict[str, CertStatus] = Field(default_factory=dict)   # certificate -> status
+    check_interval_hours: float = Field(gt=0)                   # certificates are read this often
+    retry_failed_after_minutes: float = Field(gt=0)             # a certificate that could not be read
+    timeout_seconds: int = Field(gt=0)                          # per TLS handshake
+
+    @field_validator("expired_status_overrides")
+    @classmethod
+    def _known(cls, overrides: dict[str, str]) -> dict[str, str]:
+        unknown = sorted(set(overrides) - set(CERTIFICATES))
+        if unknown:
+            raise ValueError(f"unknown certificate(s) {unknown}; known: {list(CERTIFICATES)}")
+        return overrides
+
+    def expired_status_of(self, certificate: str) -> CertStatus:
+        return self.expired_status_overrides.get(certificate, self.expired_status)
+
+
 class Checks(_Strict):
     windows_service: WindowsServiceCheck
     url_probe: UrlProbeCheck
@@ -133,10 +164,12 @@ class Checks(_Strict):
     sql_server: SqlServerCheck
     disk: DiskCheck
     event_log: EventLogCheck
+    certificate: CertificateCheck
     confirm_down_after_consecutive_failures: int = Field(ge=1)
 
 
-CHECK_TYPES = ("windows_service", "url_probe", "weblogic_server", "sql_server", "disk", "event_log")
+CHECK_TYPES = ("windows_service", "url_probe", "weblogic_server", "sql_server", "disk", "event_log",
+               "certificate")
 
 # --------------------------------------------------------------------------- 2. components
 
@@ -214,6 +247,17 @@ class Notices(_Strict):
     auto_restart: Literal[False]  # hard rule 3: read-only against HFM
     owners_file: str
     smtp_timeout_seconds: float = Field(gt=0)
+    # Certificate notices (Q66): sent although notify_on_degraded may be false; not muted by maintenance.
+    certificate_reminder_every_days: float = Field(gt=0)
+    certificate_reminder_every_days_near_expiry: float = Field(gt=0)   # also while expired / invalid
+    certificate_near_expiry_days: int = Field(ge=0)
+
+    @model_validator(mode="after")
+    def _certificate_reminders(self) -> Notices:
+        if self.certificate_reminder_every_days_near_expiry > self.certificate_reminder_every_days:
+            raise ValueError("certificate_reminder_every_days_near_expiry must not exceed "
+                             "certificate_reminder_every_days")
+        return self
 
 
 class CloseCalendar(_Strict):
@@ -297,8 +341,15 @@ class Rules(_Strict):
             if getattr(self.checks, kind).timeout_seconds >= self.collection.poll_interval_seconds:
                 raise ValueError(f"checks.{kind}.timeout_seconds must be below "
                                  "collection.poll_interval_seconds")
-        longest = max(getattr(self.checks, k).timeout_seconds
-                      for k in ("windows_service", "weblogic_server", "sql_server", "url_probe"))
+        # A certificate is read with up to two handshakes (read, then trust check) in a poll.
+        if 2 * self.checks.certificate.timeout_seconds >= self.collection.poll_interval_seconds:
+            raise ValueError("2 x checks.certificate.timeout_seconds must be below collection.poll_interval_seconds")
+        if self.notices.certificate_near_expiry_days > self.checks.certificate.degraded_if_expires_within_days:
+            raise ValueError("notices.certificate_near_expiry_days must not exceed "
+                             "checks.certificate.degraded_if_expires_within_days")
+        longest = max([getattr(self.checks, k).timeout_seconds
+                       for k in ("windows_service", "weblogic_server", "sql_server", "url_probe")]
+                      + [2 * self.checks.certificate.timeout_seconds])
         if self.monitor_service.stop_timeout_seconds <= longest:
             raise ValueError("monitor_service.stop_timeout_seconds must be above every check timeout_seconds "
                              f"({longest}) so a stop lets the running poll finish")
@@ -318,6 +369,16 @@ class Rules(_Strict):
                             f"component {cid}: {ref!r} needs a probe name from "
                             f"checks.url_probe.degraded_after_seconds {sorted(probes)}"
                         )
+                elif kind == "certificate":
+                    if arg not in SCORED_CERTIFICATES:
+                        raise ValueError(f"component {cid}: {ref!r} needs a certificate from "
+                                         f"{list(SCORED_CERTIFICATES)}")
+                    if arg == "managed_server" and sum(r.startswith("url_probe:") for r in comp.checks) != 1:
+                        raise ValueError(f"component {cid}: certificate:managed_server needs exactly one "
+                                         "url_probe check (its port is the managed server's)")
+                    if arg == "sql_server" and "windows_service" not in comp.checks:
+                        raise ValueError(f"component {cid}: certificate:sql_server needs a windows_service "
+                                         "check (the instance is found from the service name)")
                 elif arg:
                     raise ValueError(f"component {cid}: check {kind!r} takes no argument")
             if "event_log" in comp.checks and "windows_service" not in comp.checks:

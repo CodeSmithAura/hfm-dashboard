@@ -38,6 +38,13 @@ class NoticeKind(StrEnum):
     RECOVERY = "recovery"
     UNKNOWN_WARNING = "unknown_warning"
     UNKNOWN_CLEARED = "unknown_cleared"
+    CERT_EXPIRING = "cert_expiring"       # certificate within the warning window (first and reminders)
+    CERT_INVALID = "cert_invalid"         # expired, not yet valid, untrusted or wrong host name
+    CERT_RENEWED = "cert_renewed"         # valid again after a certificate notice
+
+
+CERTIFICATE_KINDS = (NoticeKind.CERT_EXPIRING, NoticeKind.CERT_INVALID, NoticeKind.CERT_RENEWED)
+CERTIFICATE_PREFIX = "certificate:"       # notice / state key of a certificate: certificate:<name>
 
 
 @dataclass(frozen=True, slots=True)
@@ -81,6 +88,7 @@ class Notice:
     close_period: bool
     downstream: tuple[str, ...] = field(default=())     # components grouped under this root cause
     details: tuple[str, ...] = field(default=())        # node reasons, "node: detail"
+    days_left: int | None = None             # certificate notices: days until expiry (not stored in history)
 
 
 # --------------------------------------------------------------------------- close calendar

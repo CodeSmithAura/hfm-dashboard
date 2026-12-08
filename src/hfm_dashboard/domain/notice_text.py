@@ -13,7 +13,8 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 
 from hfm_dashboard.domain.environment import Environment
-from hfm_dashboard.domain.notices import Notice, NoticeKind
+from hfm_dashboard.domain.certificates import LABEL as CERT_LABEL
+from hfm_dashboard.domain.notices import CERTIFICATE_KINDS, Notice, NoticeKind
 from hfm_dashboard.domain.owners import OwnersConfig
 from hfm_dashboard.domain.rules import Rules
 
@@ -48,7 +49,16 @@ def _label(n: Notice) -> str:
         NoticeKind.RECOVERY: "RECOVERED",
         NoticeKind.UNKNOWN_WARNING: "CANNOT MONITOR",
         NoticeKind.UNKNOWN_CLEARED: "MONITORING RESTORED",
+        NoticeKind.CERT_EXPIRING: "CERTIFICATE EXPIRING",
+        NoticeKind.CERT_INVALID: "CERTIFICATE INVALID",
+        NoticeKind.CERT_RENEWED: "CERTIFICATE RENEWED",
     }[n.kind]
+
+
+def certificate_components(certificate: str, rules: Rules) -> list[str]:
+    """Enabled components whose score the certificate counts for, in rules.yaml order."""
+    ref = f"certificate:{certificate}"
+    return [cid for cid, c in rules.enabled_components().items() if ref in c.checks]
 
 
 def _nodes_phrase(n: Notice) -> str:
@@ -57,10 +67,18 @@ def _nodes_phrase(n: Notice) -> str:
     return f"{len(n.affected_nodes)} of {n.total_nodes} node(s)"
 
 
-def recipients(n: Notice, owners: OwnersConfig) -> tuple[tuple[str, ...], tuple[str, ...]] | None:
+def recipients(n: Notice, owners: OwnersConfig,
+               rules: Rules | None = None) -> tuple[tuple[str, ...], tuple[str, ...]] | None:
     """(to, cc), or None when nobody is configured for the component."""
     if n.kind in (NoticeKind.UNKNOWN_WARNING, NoticeKind.UNKNOWN_CLEARED):
         return tuple(owners.monitoring_team), ()
+    if n.kind in CERTIFICATE_KINDS:
+        cert = n.component.partition(":")[2]
+        comps = certificate_components(cert, rules) if rules is not None else []
+        contacts = owners.contacts_for_certificate(cert, comps)
+        if contacts is None:                       # e.g. the SMTP relay: the monitoring team
+            return tuple(owners.monitoring_team), ()
+        return tuple(contacts.owners), tuple(contacts.managers) if n.escalate else ()
     contacts = owners.contacts_for(n.component)
     if contacts is None:
         return None
@@ -68,10 +86,12 @@ def recipients(n: Notice, owners: OwnersConfig) -> tuple[tuple[str, ...], tuple[
 
 
 def compose(n: Notice, owners: OwnersConfig, rules: Rules, env: Environment) -> OutgoingMail | None:
-    who = recipients(n, owners)
+    who = recipients(n, owners, rules)
     if who is None:
         return None
     to, cc = who
+    if n.kind in CERTIFICATE_KINDS:
+        return OutgoingMail(to, cc, *_certificate_text(n, rules, env))
 
     subject = f"[HFM {n.environment}] {_label(n)}: {n.display_name}"
     if n.kind in _OUTAGE:
@@ -146,3 +166,46 @@ def restart_guidance(n: Notice, rules: Rules, env: Environment) -> list[str]:
         lines += [f"    - {node}: {svc}" for node, svc in named]
     lines.append("  Each EPM instance is started and stopped with its own bin\\start.bat / stop.bat.")
     return lines
+
+
+def _certificate_text(n: Notice, rules: Rules, env: Environment) -> tuple[str, str]:
+    cert = n.component.partition(":")[2]
+    label = CERT_LABEL.get(cert, cert)
+    rule = rules.checks.certificate
+    subject = f"[HFM {n.environment}] {_label(n)}: {label}"
+    if n.kind is NoticeKind.CERT_EXPIRING and n.days_left is not None:
+        subject += f" - expires in {n.days_left} day(s)"
+
+    lines = [f"HFM availability notice - {env.display_name}", "", f"Certificate: {label} ({cert})"]
+    if n.kind is NoticeKind.CERT_EXPIRING:
+        lines.append(f"Status:      expires within {rule.degraded_if_expires_within_days} days"
+                     + (f" ({n.days_left} day(s) left)" if n.days_left is not None else ""))
+    elif n.kind is NoticeKind.CERT_INVALID:
+        lines += ["Status:      not valid (expired, not yet valid, not trusted or wrong host name)",
+                  "Escalated:   managers copied"]
+    else:
+        lines.append("Status:      valid again (a new certificate was found)")
+    if n.since:
+        lines.append(f"Since:       {_utc(n.since)}")
+
+    comps = [rules.components[c].display_name for c in certificate_components(cert, rules)]
+    if comps:
+        lines.append(f"Counts for:  {', '.join(comps)} (stability score)")
+    else:
+        lines.append("Counts for:  not scored (reported only)")
+
+    if n.details:
+        lines += ["", "Endpoints:"]
+        for d in n.details:
+            node, _, reason = d.partition(": ")
+            host = env.nodes[node].host if node in env.nodes else ""
+            lines.append(f"  - {node}{f' ({host})' if host else ''}: {reason}")
+
+    if n.kind is not NoticeKind.CERT_RENEWED:
+        lines += ["", "What to do: renew the certificate and install it on the endpoint. The monitor reads",
+                  f"certificates every {rule.check_interval_hours:g} hours, so the dashboard shows the new "
+                  "one within that time."]
+    if env.notices.dashboard_url:
+        lines += ["", f"Dashboard: {env.notices.dashboard_url}"]
+    lines += ["", "Sent by the HFM availability monitor. Times are UTC. Please do not reply to this message."]
+    return subject, "\n".join(lines) + "\n"

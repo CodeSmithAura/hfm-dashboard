@@ -158,3 +158,15 @@ class TestReplaceableUi:
                 assert allowed_expr.match(expr), f"{f.name}: {{{{ {expr} }}}}"
             for stmt in re.findall(r"\{%-?\s*(.*?)\s*-?%\}", text):
                 assert allowed_stmt.match(stmt), f"{f.name}: {{% {stmt} %}}"
+
+
+def test_certificates_panel_rendered(envs, repo_rules):
+    from tests.presentation.test_dashboard_view import TestCertificates
+    pollers = {"PROD": Poller("PROD", envs["PROD"], repo_rules,
+                              TestCertificates.with_certs(envs, repo_rules), clock=Clock())}
+    pollers["PROD"].poll_once()
+    now = pollers["PROD"].latest.observed_at
+    client = TestClient(create_app(LiveDashboardSource(pollers, envs), repo_rules, clock=lambda: now))
+    html = client.get("/env/PROD").text
+    assert 'aria-label="Certificates"' in html and "SMTP relay" in html and "not scored" in html
+    assert "Issuer: CN=Example Test Root CA" in html

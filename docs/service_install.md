@@ -38,6 +38,11 @@ ordinary user skip `Install-ADServiceAccount` / `Test-ADServiceAccount` - they a
 - **Log on as a service** on this server: `hfm-service install` grants it locally. If a group policy
   sets that right, the policy replaces the local list - then the account must be added to the policy.
 - The dashboard port is open from the admin machines only (no HTTPS / login yet, slice 15).
+- Certificate checks (D37): this server opens a TLS connection to every TLS endpoint it already
+  monitors (the load balancer URL, the WebLogic Admin Server if https, the SMTP relay) and reads the
+  SQL Server certificate over WinRM on the database server (registry read and the machine certificate
+  store, read-only - normal WinRM access is enough). The issuing root certificates must be in this
+  server's machine store, or those certificates show as "not trusted" (Down).
 
 ## 2. Folder layout
 
@@ -99,7 +104,9 @@ cd {{INSTALL_ROOT}}\app
 - `config\environments.yaml` from `environments.template.yaml`, every placeholder filled. Only the
   environments you can reach need to be in it - see "Interim: NONPROD only" below.
 - `config\owners.yaml` from `owners.template.yaml` (Q32). **Shadow mode:** list only the monitoring
-  team as owners and default, so no component owner is emailed until go-live.
+  team as owners and default, so no component owner is emailed until go-live. Certificate owners go
+  under `certificates:` (Q66); a certificate not listed goes to the owners of its components. In shadow
+  mode leave `certificates:` out or list only the monitoring team as well.
 - `config\maintenance.yaml` from `maintenance.template.yaml` when planned work is announced (delete the
   example windows). Optional; edits apply on the next poll without a restart - check the log afterwards.
 
@@ -282,6 +289,9 @@ changes when PROD is added later.
 |---|---|
 | Starts, then stops within seconds; event "start-up refused" | Configuration problem. Reason in the log; fix and start again (not restarted automatically) |
 | Event 7031 / 7034, service restarts | Crash; traceback in the log. Recovery restarts it (60 / 120 / 300 s) |
+| Certificate "not trusted by the monitoring server" | The issuing root (or intermediate) certificate is not in this server's machine store: ask the PKI team for it and import it into Local Computer > Trusted Root Certification Authorities. A deliberately self-signed NONPROD endpoint: set `cert_validation: false` / `trust_server_certificate: true` for it, then only its dates are checked |
+| Certificate "host name not on the certificate" | environments.yaml uses a different name (e.g. short name) than the certificate (e.g. full DNS name): use the name on the certificate |
+| SQL Server certificate "could not be read: SQL Server instance ... not found" | The Windows service name in environments.yaml (`services.sql_server`) is not the instance's service name (MSSQLSERVER or MSSQL$NAME) |
 | Log: "dashboard could not start" | Port in use or bind address not on this server (`monitoring` in environments.yaml); treated as a crash and retried |
 | Error 1069 at start | Logon failed: wrong or changed password (user account: section 9); Log on as a service removed by a group policy; managed account: `Test-ADServiceAccount` fails |
 | `install`: "account ... was not found" | Account name mistyped, or not visible from this server; nothing was installed |

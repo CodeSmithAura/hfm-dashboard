@@ -13,6 +13,8 @@ from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime, timedelta
 
 from hfm_dashboard.app.poller import PollSnapshot
+from hfm_dashboard.domain.certificates import LABEL as CERT_LABEL
+from hfm_dashboard.domain.certificates import CertificateReport
 from hfm_dashboard.domain.environment import Environment
 from hfm_dashboard.domain.notices import MaintenanceWindow, Notice, NoticeKind
 from hfm_dashboard.domain.rules import Rules
@@ -28,6 +30,8 @@ NOTICE_LABEL = {
     NoticeKind.FIRST: "First notice", NoticeKind.REMINDER: "Reminder", NoticeKind.ESCALATION: "Escalated",
     NoticeKind.RECOVERY: "Recovered", NoticeKind.UNKNOWN_WARNING: "Cannot monitor",
     NoticeKind.UNKNOWN_CLEARED: "Monitoring restored",
+    NoticeKind.CERT_EXPIRING: "Certificate expiring", NoticeKind.CERT_INVALID: "Certificate invalid",
+    NoticeKind.CERT_RENEWED: "Certificate renewed",
 }
 CHECK_LABEL = {"windows_service": "Windows service", "weblogic_server": "WebLogic server",
                "sql_server": "SQL Server health", "disk": "Disk space", "event_log": "Event log"}
@@ -153,6 +157,21 @@ class ProbeLine:
 
 
 @dataclass(frozen=True)
+class CertificateLine:
+    certificate: str
+    name: str
+    node_label: str           # per-node certificates ("" for a shared endpoint)
+    status: str
+    status_label: str
+    detail: str
+    not_after: str            # ISO UTC or ""
+    days_left: int | None
+    issuer: str
+    checked_at: str           # ISO UTC of the last read, or ""
+    scored: bool
+
+
+@dataclass(frozen=True)
 class ComponentScore:
     id: str
     name: str
@@ -183,9 +202,12 @@ class DashboardView:
     load_balancer: tuple[ProbeLine, ...]
     component_scores: tuple[ComponentScore, ...]
     lb_note: str = field(default="Shown, not scored until Q57 is answered")
+    certificates: tuple[CertificateLine, ...] = field(default=())
+    certificates_note: str = field(default="")
 
 
 NO_LB_NOTE = "No load balancer configured for this environment"
+NO_CERTIFICATES_NOTE = "No certificate has been read yet"
 
 
 def as_dict(view: DashboardView) -> dict:
@@ -343,7 +365,15 @@ def build_dashboard(
         Counts(len(enabled), counts["up"], counts["degraded"], counts["down"], counts["unknown"]),
         tuple(banners), tuple(NodeHead(n, node_label(n)) for n in nodes), tuple(rows), detail,
         tuple(attention), notices, probes, scores,
-        **({} if env.load_balancer else {"lb_note": NO_LB_NOTE}))
+        **({} if env.load_balancer else {"lb_note": NO_LB_NOTE}),
+        certificates=tuple(_certificate_line(c) for c in _cert_order(snapshot.certificates)),
+        certificates_note=_certificates_note(rules) if snapshot.certificates else NO_CERTIFICATES_NOTE)
+
+
+def _certificates_note(rules: Rules) -> str:
+    c = rules.checks.certificate
+    return (f"Read every {c.check_interval_hours:g} h. Within {c.degraded_if_expires_within_days} days of expiry "
+            "a certificate counts as Degraded in the score")
 
 
 def _meta(comp, rules: Rules) -> str:
@@ -351,15 +381,38 @@ def _meta(comp, rules: Rules) -> str:
     return f"{comp.criticality} · weight {weight}" + (" · hard dependency" if comp.hard_dependency else "")
 
 
+_CERT_ORDER = {"down": 0, "degraded": 1, "unknown": 2, "up": 3}
+
+
+def _cert_order(reports: Sequence[CertificateReport]) -> list[CertificateReport]:
+    return sorted(reports, key=lambda c: (_CERT_ORDER.get(c.status.value, 9),
+                                          c.days_left if c.days_left is not None else 10**6, c.certificate, c.node))
+
+
+def _certificate_line(c: CertificateReport) -> CertificateLine:
+    return CertificateLine(c.certificate, c.label, node_label(c.node) if c.node else "", c.status.value,
+                           STATUS_LABEL[c.status.value], c.detail, _iso(c.not_after), c.days_left, c.issuer,
+                           _iso(c.checked_at), c.scored)
+
+
 def _check_line(r: CheckResult) -> CheckLine:
     kind, _, arg = r.check.partition(":")
-    label = f"URL probe {arg.replace('_', ' ')}" if kind == "url_probe" else CHECK_LABEL.get(kind, kind)
+    if kind == "url_probe":
+        label = f"URL probe {arg.replace('_', ' ')}"
+    elif kind == "certificate":
+        label = f"Certificate: {CERT_LABEL.get(arg, arg)}"
+    else:
+        label = CHECK_LABEL.get(kind, kind)
     return CheckLine(r.check, label, r.status.value, STATUS_LABEL[r.status.value], r.detail)
 
 
 def _notice_tone(n: Notice) -> str:
-    if n.kind in (NoticeKind.RECOVERY, NoticeKind.UNKNOWN_CLEARED):
+    if n.kind in (NoticeKind.RECOVERY, NoticeKind.UNKNOWN_CLEARED, NoticeKind.CERT_RENEWED):
         return "up"
+    if n.kind is NoticeKind.CERT_EXPIRING:
+        return "degraded"
+    if n.kind is NoticeKind.CERT_INVALID:
+        return "down"
     if n.kind is NoticeKind.UNKNOWN_WARNING:
         return "unknown"
     return "down" if n.full_outage else "degraded"
@@ -367,6 +420,9 @@ def _notice_tone(n: Notice) -> str:
 
 def _notice_text(n: Notice) -> str:
     since = f" since {n.since.strftime('%H:%M UTC')}" if n.since else ""
+    if n.kind in (NoticeKind.CERT_EXPIRING, NoticeKind.CERT_INVALID, NoticeKind.CERT_RENEWED):
+        first = n.details[0].split(": ", 1)[-1] if n.details else ""
+        return f"{n.display_name} - {first}" if first else n.display_name
     if n.kind in (NoticeKind.RECOVERY, NoticeKind.UNKNOWN_CLEARED):
         return f"{n.display_name} - restored"
     if n.kind is NoticeKind.UNKNOWN_WARNING:

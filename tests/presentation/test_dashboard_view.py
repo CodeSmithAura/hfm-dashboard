@@ -164,3 +164,67 @@ class TestHelpers:
         assert data["contract_version"] == 1 and data["selected"]["component"] == "epmhfm"
         assert set(data) >= {"score", "counts", "banners", "nodes", "rows", "attention", "notices",
                              "load_balancer", "component_scores", "environments"}
+
+
+class TestCertificates:
+    """Certificates panel, cell detail label and certificate notice lines (D37)."""
+
+    @staticmethod
+    def with_certs(envs, rules, lb_days=12, relay_days=-2):
+        from hfm_dashboard.adapters.fake_certificates import FakeCertificateSource
+        from hfm_dashboard.domain.certificates import CertificateObservation
+
+        def cert(days, host):
+            return CertificateObservation(not_before=T0 - timedelta(days=300), not_after=T0 + timedelta(days=days),
+                                          issuer="CN=Example Test Root CA", dns_names=(host,), trusted=True)
+        src = FakeCertificateSource({("load_balancer", "lb.example.test"): cert(lb_days, "lb.example.test"),
+                                     ("smtp_relay", "smtp-relay.example.test"): cert(relay_days, "smtp-relay.example.test"),
+                                     ("weblogic_admin", "lb.example.test"): cert(300, "lb.example.test"),
+                                     ("sql_server", DB1): cert(300, DB1)})
+        c = healthy_collectors(envs["PROD"], rules)
+        return type(c)(c.services, c.weblogic, c.prober, c.sql, c.host, src)
+
+    def test_panel_lists_worst_first(self, envs, repo_rules):
+        v = view(envs, repo_rules, snapshots(envs["PROD"], repo_rules, self.with_certs(envs, repo_rules)))
+        assert [(c.certificate, c.status) for c in v.certificates] == [
+            ("smtp_relay", "down"), ("load_balancer", "degraded"), ("sql_server", "up"), ("weblogic_admin", "up")]
+        relay, lb = v.certificates[0], v.certificates[1]
+        assert not relay.scored and lb.scored and lb.days_left == 11 and lb.issuer == "CN=Example Test Root CA"
+        assert lb.checked_at and lb.not_after.startswith("2026-11-16") and lb.name == "Load balancer / OHS (user URL)"
+        sql = v.certificates[2]
+        assert sql.node_label == "DB 1" and lb.node_label == ""
+
+    def test_cell_detail_label(self, envs, repo_rules):
+        v = view(envs, repo_rules, snapshots(envs["PROD"], repo_rules, self.with_certs(envs, repo_rules)),
+                 selected="ohs_load_balancer.web_node_01")
+        line = v.selected.checks[-1]
+        assert line.label == "Certificate: Load balancer / OHS (user URL)" and line.status == "degraded"
+
+    def test_no_certificates_note(self, envs, repo_rules):
+        from hfm_dashboard.presentation.dashboard import NO_CERTIFICATES_NOTE
+        v = view(envs, repo_rules, snapshots(envs["PROD"], repo_rules))
+        assert v.certificates == () and v.certificates_note == NO_CERTIFICATES_NOTE
+
+    @pytest.mark.parametrize("kind, label, tone", [
+        (NoticeKind.CERT_EXPIRING, "Certificate expiring", "degraded"),
+        (NoticeKind.CERT_INVALID, "Certificate invalid", "down"),
+        (NoticeKind.CERT_RENEWED, "Certificate renewed", "up"),
+    ])
+    def test_notice_lines(self, envs, repo_rules, kind, label, tone):
+        snap = snapshots(envs["PROD"], repo_rules)
+        n = Notice(kind, "PROD", "certificate:sql_server", "Certificate - SQL Server", snap.observed_at, None,
+                   ("db_node_01",), 1, False, False, False, (), ("db_node_01: expires on 2026-12-20",), 12)
+        (line,) = view(envs, repo_rules, snap, notices_today=[(n, True, "")]).notices
+        assert (line.kind_label, line.tone) == (label, tone)
+        assert line.text == "Certificate - SQL Server - expires on 2026-12-20"
+
+    def test_json_contract_carries_certificates(self, envs, repo_rules):
+        v = view(envs, repo_rules, snapshots(envs["PROD"], repo_rules, self.with_certs(envs, repo_rules)))
+        data = json.loads(json.dumps(as_dict(v)))
+        assert data["certificates"][0]["certificate"] == "smtp_relay" and "certificates_note" in data
+
+
+def test_certificates_note_from_rules(envs, repo_rules):
+    v = view(envs, repo_rules, snapshots(envs["PROD"], repo_rules, TestCertificates.with_certs(envs, repo_rules)))
+    assert v.certificates_note == ("Read every 24 h. Within 30 days of expiry a certificate counts as Degraded "
+                                   "in the score")

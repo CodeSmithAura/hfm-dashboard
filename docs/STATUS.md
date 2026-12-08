@@ -1,6 +1,6 @@
 # Status (update as things change)
 
-Last updated: 8 Dec 2026 (slice 21 sketched: certificate validity check; scope decided Q66)
+Last updated: 8 Dec 2026 (slice 21 built: certificate validity check, 943 tests passing; awaiting review)
 
 ## Plan
 - Target go-live: 30 Nov 2026 (production), with shadow mode from 26 Nov.
@@ -271,8 +271,29 @@ Last updated: 8 Dec 2026 (slice 21 sketched: certificate validity check; scope d
     work; troubleshooting rows (profile Python, service left on LocalSystem, WinRM 401, blank prompt,
     secret not set, SQL certificate, SQL login failed). Template comment on `trust_server_certificate`.
     Query Q65 (PROD SQL certificate).
+- Slice 21 (8 Dec): certificate validity check, 943 tests passing (scope decided Q66, decision D37).
+  - `domain/certificates.py` (pure): which certificates exist per environment (from existing settings,
+    no new host names or keys), host-name matching, evaluation (Up / Degraded within 30 days /
+    `expired_status` / Down for not yet valid, untrusted, wrong name / Unknown when unreadable).
+  - Port `ports/certificates.py`; adapter `adapters/tls_certificate.py` (TLS handshake read with
+    verification off, then a trust check against the Windows store; STARTTLS for the relay; SQL Server
+    certificate over WinRM from its network settings and the machine store); fake; collector
+    `app/certificate_collector.py` (read once a day, re-evaluated every poll, failed reads retried
+    after 15 min). Poller runs it as a sixth collector; wired always in the service.
+  - rules.yaml: `checks.certificate` and `notices.certificate_*` keys (CONFIRMED / ASSUMED Q66);
+    `certificate:<name>` checks on the components (load_balancer on OHS, weblogic_admin on the Admin
+    Server, sql_server on SQL Server, managed_server on the three web components, winrm on every
+    component). Endpoints without TLS are not expected (NONPROD today: SQL Server, WebLogic Admin if
+    https, relay).
+  - Certificate notices (`domain/certificate_notices.py`): expiring (weekly, daily in the last 7 days),
+    invalid (managers copied, daily), renewed; owners.yaml `certificates:` with fallback to the
+    components' owners, relay to the monitoring team. States saved with the notice states.
+  - Dashboard: certificates panel, check label in the cell detail, notice labels; JSON contract
+    fields `certificates[]`, `certificates_note` (docs/ui.md). `--once` output lists certificates not Up.
+  - Runbook: prerequisites (root certificates in the machine store), owners.yaml, troubleshooting rows.
+  - Smoke-tested with the real adapters against invented hosts (one poll, clean Unknown reasons).
+    Not run against a real endpoint yet: next server visit.
 
-### Git
 - Slices 1-14 and 17-19 plus the D35 fix are in `main` (latest merge: pull request #14, `494f1ee`, 24 Nov). Merges use merge
   commits so each slice commit stays visible.
 - Each new slice branches off `main` and merges back after review. Commit only after review.
@@ -303,7 +324,7 @@ is domain-joined. Consequences and mitigations until then:
 - Maintenance windows cannot be entered on the dashboard. Mitigation in place (slice 18): the
   monitoring team writes them into `config/maintenance.yaml` on the server (process to agree, Q63).
 
-### Slice 21 sketch: certificate validity check (planned 8 Dec; scope decided Q66)
+### Slice 21 design: certificate validity check (scope decided Q66; built 8 Dec, see Completed)
 Raised in a discussion with the user: check that TLS certificates are valid and warn before they expire.
 Decided 8 Dec (Q66): every TLS endpoint, warn 30 days ahead, counted in the stability score, owner and
 notice recipients configured per certificate.
@@ -384,8 +405,11 @@ Design:
 4. Slice 16: login probe (Playwright) once the test user exists (A11 / Q20); decide first how a failed
    login step (page loads, login rejected) is scored - not covered by rules.yaml yet.
 5. Slice 15: HTTPS, AD login, maintenance form - when its inputs arrive (see above).
-5a. Slice 21: certificate validity check (sketch above; scope decided Q66) - ready to build; confirm
-    the relay exception and tell the application team about the scoring consequences.
+5a. Slice 21 built (awaiting review / merge): on the server, deploy with the new rules.yaml, check
+    the certificate panel for NONPROD (SQL Server certificate: self-generated or configured?), import
+    missing root certificates if any show "not trusted". Tell the application team the scoring
+    consequences (Amber up to 30 days before expiry; expired user-URL / SQL certificate caps at 0%).
+    The relay is reported, not scored (as proposed; user to confirm).
 6. Tell the application team: with the assumed weights (Q26) one HFM node down = 94.67% Amber, Admin
    Server down = 96% Green; today's production disk levels (Q52) start the score at 88% Amber.
 7. Chase high-priority answers: Q57 (load-balancer probe scoring), Q61 (notice rules, esp. whether one
@@ -394,7 +418,9 @@ Design:
 ### Server inputs to fill on the monitoring server (cumulative)
 - `environments.yaml` from the template: hosts, ports, `winrm`, `weblogic` (admin URL), `url_probes`,
   `sql`, `notices` (relay, port, from), `monitoring` (monitor host, dashboard bind and port).
-- `owners.yaml` from `owners.template.yaml` once the owner list exists (Q32).
+- `owners.yaml` from `owners.template.yaml` once the owner list exists (Q32); certificate owners under
+  `certificates:` (Q66).
+- Root certificates of the internal CA in the monitoring server's machine store (certificate trust, D37).
 - `maintenance.yaml` from `maintenance.template.yaml` when planned work is announced (optional).
 - Secrets as environment variables until Q55 (e.g. `HFM_MON_PROD_WEBLOGIC_USERNAME` / `_PASSWORD`).
 - Monitoring account: WinRM read access and Event Log Readers on every server (A07), WebLogic Monitor

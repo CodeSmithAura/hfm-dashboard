@@ -155,3 +155,57 @@ class TestPollerIntegration:
                    notices=Broken("PROD", repo_rules))
         s = p.poll_once()
         assert s.score.overall_pct == 100.0 and s.notices == ()
+
+
+class TestCertificateNotices:
+    """Certificate notices run in the same tracker and are saved with the component notice states (D37)."""
+
+    @staticmethod
+    def report(status=Status.DEGRADED, days=10):
+        from hfm_dashboard.domain.certificates import CertificateReport
+        return CertificateReport("sql_server", "SQL Server", status, f"{days} day(s) left", node="db_node_01",
+                                 days_left=days, scored_on=(("sql_server", "db_node_01"),))
+
+    def healthy(self, envs, rules):
+        return {k: NodeState(k[0], k[1], U, 0, NOW - 60 * MIN) for k in expected_checks(envs["PROD"], rules)}
+
+    def test_sent_with_component_notices_and_not_resent_after_restart(self, envs, repo_rules):
+        h, sent = FakeHistory(), []
+        t = NoticeTracker("PROD", repo_rules, history=h, deliver=sent.extend)
+        (n,) = t.process(NOW, self.healthy(envs, repo_rules), {}, [self.report()])
+        assert n.kind is NoticeKind.CERT_EXPIRING and "certificate:sql_server" in h.notice_states["PROD"]
+        again = NoticeTracker("PROD", repo_rules, history=h)
+        assert "certificate:sql_server" in again.states
+        assert again.process(NOW + 60 * MIN, self.healthy(envs, repo_rules), {}, [self.report()]) == []
+        assert sent == [n]
+
+    def test_states_kept_when_certificates_not_read(self, envs, repo_rules):
+        t = NoticeTracker("PROD", repo_rules)
+        t.process(NOW, self.healthy(envs, repo_rules), {}, [self.report()])
+        t.process(NOW + MIN, self.healthy(envs, repo_rules), {}, None)
+        assert t.states["certificate:sql_server"].first_sent_at == NOW
+
+    def test_nonprod_logged_only(self, envs, repo_rules):
+        h = FakeHistory()
+        t = NoticeTracker("NONPROD", repo_rules, history=h, deliver=lambda n: None)
+        t.process(NOW, {}, {}, [self.report()])
+        ((_, delivered, note),) = h.notice_log
+        assert not delivered and note == "notices disabled for this environment"
+
+    def test_poller_hands_certificates_to_tracker(self, envs, repo_rules):
+        from datetime import timedelta as td
+
+        from hfm_dashboard.adapters.fake_certificates import FakeCertificateSource
+        from hfm_dashboard.domain.certificates import CertificateObservation
+        c = healthy_collectors(envs["PROD"], repo_rules)
+        expiring = CertificateObservation(not_before=T0 - td(days=300), not_after=T0 + td(days=12),
+                                          dns_names=("lb.example.test",), trusted=True)
+        valid = CertificateObservation(not_before=T0 - td(days=300), not_after=T0 + td(days=300),
+                                       dns_names=("lb.example.test", "db-node-01.example.test",
+                                                  "smtp-relay.example.test"), trusted=True)
+        certs = FakeCertificateSource({("load_balancer", "lb.example.test"): expiring}, default=valid)
+        collectors = type(c)(c.services, c.weblogic, c.prober, c.sql, c.host, certs)
+        tracker = NoticeTracker("PROD", repo_rules)
+        s = Poller("PROD", envs["PROD"], repo_rules, collectors, clock=Clock(), notices=tracker).poll_once()
+        assert [n.kind for n in s.notices] == [NoticeKind.CERT_EXPIRING]
+        assert s.notices[0].component == "certificate:load_balancer" and s.notices[0].days_left == 12

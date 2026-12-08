@@ -65,6 +65,8 @@ Fields are only ever added within a version; a removal or change of meaning bump
 | `load_balancer[]` | probes through the load balancer (not scored, Q57): `check`, `name`, `path`, `status`, `status_label`, `detail` |
 | `lb_note` | explanation shown next to the load balancer probes |
 | `component_scores[]` | `id`, `name`, `weight`, `pct`, `pct_text`, `status` |
+| `certificates[]` | added in slice 21 (D37), worst first: `certificate`, `name`, `node_label` (`""` for a shared endpoint), `status`, `status_label`, `detail`, `not_after`, `days_left` (number or null), `issuer`, `checked_at` (last read), `scored` (false: reported only, e.g. the SMTP relay) |
+| `certificates_note` | explanation shown above the certificates |
 
 The layout follows the agreed mockup (17 Nov): top bar with environment tabs and theme toggle,
 KPI cards, component x node grid with cell detail, attention list, notices, load balancer probes and
