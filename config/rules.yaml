@@ -68,10 +68,10 @@ checks:
     service_crash_event_ids: [7031, 7034, 7023, 7024]   # this component's service terminated unexpectedly / with an error
     unexpected_shutdown_event_ids: [6008, 41]           # unexpected shutdown / reboot of the whole server
 
-  certificate:                           # basis: scope, 30 days and scoring CONFIRMED Q66; the rest ASSUMED Q66
+  certificate:                           # basis: scope, 30 days, scoring, relay unscored CONFIRMED Q66; the rest ASSUMED Q66
     # Every TLS endpoint the monitor talks to (decision D37). Components name the ones that count in
     # their score as certificate:<name> below; an endpoint that does not use TLS in an environment is
-    # simply not checked there. smtp_relay is always reported only (no HFM component).
+    # simply not checked there. smtp_relay is always reported only (no HFM component; CONFIRMED Q66).
     degraded_if_expires_within_days: 30  # CONFIRMED Q66 - warn 30 days before expiry
     expired_status: down                 # ASSUMED Q66 - expired = Down; not yet valid, untrusted, wrong host name = always Down
     expired_status_overrides: {}         # ASSUMED Q66 - e.g. { sql_server: degraded } if HFM keeps working with it
@@ -219,9 +219,9 @@ notices:
   # Certificate notices (Q66): to the certificate's owners from owners.yaml 'certificates:' (default: the
   # owners of the components it counts for; smtp_relay: the monitoring team). Sent although
   # notify_on_degraded is false, not muted by maintenance windows; managers copied once it is invalid.
-  certificate_reminder_every_days: 7     # ASSUMED Q66 - while the certificate expires within the warning window
-  certificate_reminder_every_days_near_expiry: 1   # ASSUMED Q66 - in the last days, and while expired / invalid
-  certificate_near_expiry_days: 7        # ASSUMED Q66 - "last days" above
+  certificate_reminder_every_days: 7     # CONFIRMED Q66 - while the certificate expires within the warning window
+  certificate_reminder_every_days_near_expiry: 1   # CONFIRMED Q66 - in the last days, and while expired / invalid
+  certificate_near_expiry_days: 7        # CONFIRMED Q66 - "last days" above
 
 close_calendar:                          # ASSUMED Q46 - which days use first_notice_after_minutes_close
   business_days_before_month_end: 2

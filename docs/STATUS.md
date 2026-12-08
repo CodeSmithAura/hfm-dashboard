@@ -365,7 +365,7 @@ Design:
   - An expired SQL Server certificate also caps at 0%, because `sql_server` is a hard dependency.
     Proposed key `expired_status` (default `down`) so that this can be set per endpoint if HFM keeps
     working with it.
-- rules.yaml `checks.certificate` (CONFIRMED Q66 for scope / 30 days, ASSUMED Q66 for the rest):
+- rules.yaml `checks.certificate` (CONFIRMED Q66 for scope / 30 days / relay unscored / reminders, ASSUMED Q66 for the rest):
   `degraded_if_expires_within_days: 30`; `expired_status: down`; `check_interval_hours: 24`;
   `timeout_seconds: 10`; `remind_every_days: 7` and `remind_daily_within_days: 7`; and
   `certificate:<name>` added to the components' `checks` lists.
@@ -409,7 +409,7 @@ Design:
     the certificate panel for NONPROD (SQL Server certificate: self-generated or configured?), import
     missing root certificates if any show "not trusted". Tell the application team the scoring
     consequences (Amber up to 30 days before expiry; expired user-URL / SQL certificate caps at 0%).
-    The relay is reported, not scored (as proposed; user to confirm).
+    Confirmed 8 Dec: relay reported, not scored; reminder timings (7 / 1 / 7 days) as built.
 6. Tell the application team: with the assumed weights (Q26) one HFM node down = 94.67% Amber, Admin
    Server down = 96% Green; today's production disk levels (Q52) start the score at 88% Amber.
 7. Chase high-priority answers: Q57 (load-balancer probe scoring), Q61 (notice rules, esp. whether one
