@@ -1,6 +1,6 @@
 # Status (update as things change)
 
-Last updated: 16 Dec 2026 (HFM Web probe path found; before that, 8 Dec: slice 21 certificate check merged, 0.2.0; Q66 confirmed; dashboard sharing advice)
+Last updated: 16 Dec 2026 (NONPROD 100%: HFM Web probe path fixed, WebLogic login set; before that, 8 Dec: slice 21 certificate check merged, 0.2.0; Q66 confirmed; dashboard sharing advice)
 
 ## Plan
 - Target go-live: 30 Nov 2026 (production), with shadow mode from 26 Nov.
@@ -305,9 +305,10 @@ Last updated: 16 Dec 2026 (HFM Web probe path found; before that, 8 Dec: slice 2
   - HFM Web HTTP 500 explained: `/hfmadf/` serves the default page `index.jsp`, which contains Java code
     the server's JSP engine refuses ("not allowed in ojsp.next mode"), so it fails on every request.
     Older access logs show 200 on `/hfmadf/faces/hfm.jspx`; without a login it answers 307 = Up (Q54).
-  - Template probe paths (direct and load balancer, all environments) changed to that page. Branch
-    `fix/hfm-web-probe-path`, pull request to merge. Still to do: set it in environments.yaml on the server;
-    check the redirect target; test the path on PROD; confirm with a user that HFM opens.
+  - Template probe paths (direct and load balancer, all environments) changed to that page. Merged
+    (pull request #19, `197ab45`) and set in environments.yaml on the server: score 100% (reported by the user).
+    Still to do: check the redirect target; test the path on PROD; confirm with a user that HFM opens.
+  - WebLogic login for NONPROD set up (A09, reported by the user).
 
 ### Git
 - Slices 1-14 and 17-21 plus the D35 fix are in `main` (latest merge: pull request #17, `e71fe55`,
@@ -417,9 +418,9 @@ Design:
   owners.yaml on the server; confirm the relay exception. Size estimate: 2-3 days.
 
 ### Next steps (resume here)
-1. NONPROD on the monitoring server (running as the AD account, 85% Amber, WinRM and SQL Up): set
-   the HFM Web probe path to `/hfmadf/faces/hfm.jspx` in environments.yaml (16 Dec findings); WebLogic once the Monitor user arrives (A09; step 6
-   script with `$prefix = 'HFM_MON_NONPROD_WEBLOGIC'`). Possible follow-up: `hfm-service` password entry
+1. NONPROD on the monitoring server (running as the AD account, 100% on 16 Dec; HFM Web path, SQL login
+   and WebLogic login done): confirm on the dashboard that no node is Unknown (Unknown nodes are left
+   out of the score, Q53). Possible follow-up: `hfm-service` password entry
    that works without a console (ISE, paste-only sessions) - offered, not started. Then
    shadow mode prep: owners.yaml with the monitoring team only, agree the maintenance process (Q63).
    Ask the client Q64 (permanent account, password expiry) and when production access comes.
@@ -466,8 +467,8 @@ Design:
 |---|---|
 | Monitoring server (VM) | A06 - provided 19 Nov |
 | Read-only gMSA with WinRM rights + firewall rules | A07, A08 - interim: domain user account, NONPROD only (D33, Q64); production access delayed |
-| WebLogic read-only monitor user | A09 |
-| SQL Server read-only login (VIEW SERVER STATE, msdb read) | A10 |
+| WebLogic read-only monitor user | A09 - NONPROD done; PROD open |
+| SQL Server read-only login (VIEW SERVER STATE, msdb read) | A10 - NONPROD done (SQL login, 24 Nov); PROD open |
 | Test user for the login probe | A11, Q20 |
 | Production load balancer URL | Q17 |
 | Component owner list | A04, Q32 |
