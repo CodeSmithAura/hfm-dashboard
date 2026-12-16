@@ -35,8 +35,8 @@ class TestPlan:
         assert {(t.component, t.node, t.url) for t in node_targets} == {
             ("shared_services", "web_node_01", f"{WEB1}/workspace/"),
             ("shared_services", "web_node_02", f"{WEB2}/workspace/"),
-            ("hfm_web", "web_node_01", f"{WEB1}/hfmadf/"),
-            ("hfm_web", "web_node_02", f"{WEB2}/hfmadf/"),
+            ("hfm_web", "web_node_01", f"{WEB1}/hfmadf/faces/hfm.jspx"),
+            ("hfm_web", "web_node_02", f"{WEB2}/hfmadf/faces/hfm.jspx"),
             ("fr_web", "web_node_01", f"{WEB1}/hr/"),
             ("fr_web", "web_node_02", f"{WEB2}/hr/"),
         }
@@ -45,7 +45,7 @@ class TestPlan:
         _, lb_targets = plan(envs["PROD"], repo_rules)
         assert [(t.component, t.node, t.probe, t.url) for t in lb_targets] == [
             ("ohs_load_balancer", LB_NODE, "workspace_login", f"{LB}/workspace/"),
-            ("ohs_load_balancer", LB_NODE, "hfm_web", f"{LB}/hfmadf/"),
+            ("ohs_load_balancer", LB_NODE, "hfm_web", f"{LB}/hfmadf/faces/hfm.jspx"),
             ("ohs_load_balancer", LB_NODE, "fr_web", f"{LB}/hr/"),
         ]
 
@@ -62,7 +62,7 @@ class TestPlan:
         env = parse_environments(text, repo_rules).environments["NONPROD"]
         _, lb_targets = plan(env, repo_rules)
         assert [t.url for t in lb_targets] == ["https://np-lb.example.test/workspace/",
-                                               "https://np-lb.example.test/hfmadf/",
+                                               "https://np-lb.example.test/hfmadf/faces/hfm.jspx",
                                                "https://np-lb.example.test/hr/"]
 
     def test_no_load_balancer_collects_node_probes_only(self, envs, repo_rules):
@@ -83,7 +83,7 @@ class TestCollect:
     def test_thresholds_per_probe_from_rules(self, envs, repo_rules):
         prober = FakeUrlProber({
             f"{WEB1}/workspace/": UrlProbeObservation(200, 11.0),   # > 10 s
-            f"{WEB1}/hfmadf/": UrlProbeObservation(200, 14.0),      # <= 15 s
+            f"{WEB1}/hfmadf/faces/hfm.jspx": UrlProbeObservation(200, 14.0),      # <= 15 s
             f"{WEB2}/hr/": UrlProbeObservation(200, 31.0),          # > 30 s
         })
         r = by_key(collect_url_probes(envs["PROD"], repo_rules, prober, T0).nodes)
@@ -92,10 +92,10 @@ class TestCollect:
         assert r["fr_web", "web_node_02"].status is G
 
     def test_node_failure(self, envs, repo_rules):
-        prober = FakeUrlProber({f"{WEB2}/hfmadf/": UrlProbeObservation(503, 0.2)})
+        prober = FakeUrlProber({f"{WEB2}/hfmadf/faces/hfm.jspx": UrlProbeObservation(503, 0.2)})
         r = by_key(collect_url_probes(envs["PROD"], repo_rules, prober, T0).nodes)
         assert r["hfm_web", "web_node_02"].status is D
-        assert r["hfm_web", "web_node_02"].detail == "hfm_web (/hfmadf/): HTTP 503"
+        assert r["hfm_web", "web_node_02"].detail == "hfm_web (/hfmadf/faces/hfm.jspx): HTTP 503"
         assert r["hfm_web", "web_node_01"].status is U
 
     def test_lb_results_separate_from_node_results(self, envs, repo_rules):
@@ -117,7 +117,7 @@ class TestCollect:
         def handler(request):
             if request.url.host == "web-node-02.example.test" and request.url.path == "/hr/":
                 raise httpx.ConnectError("refused")
-            if request.url.host == "web-node-02.example.test" and request.url.path == "/hfmadf/":
+            if request.url.host == "web-node-02.example.test" and request.url.path == "/hfmadf/faces/hfm.jspx":
                 raise httpx.ConnectTimeout("no answer")
             return httpx.Response(302 if request.url.path == "/workspace/" else 200)
 

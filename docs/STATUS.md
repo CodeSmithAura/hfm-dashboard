@@ -1,6 +1,6 @@
 # Status (update as things change)
 
-Last updated: 8 Dec 2026 (slice 21 certificate check merged, 0.2.0; Q66 confirmed; dashboard sharing advice)
+Last updated: 16 Dec 2026 (HFM Web probe path found; before that, 8 Dec: slice 21 certificate check merged, 0.2.0; Q66 confirmed; dashboard sharing advice)
 
 ## Plan
 - Target go-live: 30 Nov 2026 (production), with shadow mode from 26 Nov.
@@ -300,6 +300,15 @@ Last updated: 8 Dec 2026 (slice 21 certificate check merged, 0.2.0; Q66 confirme
     (every 7 days, daily in the last 7 days and while invalid). rules.yaml basis comments changed to
     CONFIRMED, query log updated (`772aca0` on `docs/q66-confirmations`, pull request to merge).
 
+- Server findings 16 Dec (NONPROD): certificates panel shows SQL Server and the SMTP relay (relay
+  Unknown: its host name does not resolve; accepted for now, A13).
+  - HFM Web HTTP 500 explained: `/hfmadf/` serves the default page `index.jsp`, which contains Java code
+    the server's JSP engine refuses ("not allowed in ojsp.next mode"), so it fails on every request.
+    Older access logs show 200 on `/hfmadf/faces/hfm.jspx`; without a login it answers 307 = Up (Q54).
+  - Template probe paths (direct and load balancer, all environments) changed to that page. Branch
+    `fix/hfm-web-probe-path`, pull request to merge. Still to do: set it in environments.yaml on the server;
+    check the redirect target; test the path on PROD; confirm with a user that HFM opens.
+
 ### Git
 - Slices 1-14 and 17-21 plus the D35 fix are in `main` (latest merge: pull request #17, `e71fe55`,
   8 Dec). Open: `docs/q66-confirmations` (comments and docs only). Merges use merge
@@ -408,8 +417,8 @@ Design:
   owners.yaml on the server; confirm the relay exception. Size estimate: 2-3 days.
 
 ### Next steps (resume here)
-1. NONPROD on the monitoring server (running as the AD account, 85% Amber, WinRM and SQL Up): settle
-   the HFM Web probe path (HTTP 500 at `/hfmadf/`); WebLogic once the Monitor user arrives (A09; step 6
+1. NONPROD on the monitoring server (running as the AD account, 85% Amber, WinRM and SQL Up): set
+   the HFM Web probe path to `/hfmadf/faces/hfm.jspx` in environments.yaml (16 Dec findings); WebLogic once the Monitor user arrives (A09; step 6
    script with `$prefix = 'HFM_MON_NONPROD_WEBLOGIC'`). Possible follow-up: `hfm-service` password entry
    that works without a console (ISE, paste-only sessions) - offered, not started. Then
    shadow mode prep: owners.yaml with the monitoring team only, agree the maintenance process (Q63).

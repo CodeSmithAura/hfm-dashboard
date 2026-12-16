@@ -251,7 +251,7 @@ class TestAgainstRules:
 
     def test_probe_urls(self, repo_rules):
         env = parse_environments(FILLED, repo_rules).environments["PROD"]
-        assert env.node_probe_url("hfm_web", "web_node_02") == "http://web-node-02.example.test:8443/hfmadf/"
+        assert env.node_probe_url("hfm_web", "web_node_02") == "http://web-node-02.example.test:8443/hfmadf/faces/hfm.jspx"
         assert env.lb_probe_url("workspace_login") == "https://lb.example.test/workspace/"
 
     def test_sql_port_must_be_a_ports_key(self, env_data, repo_rules):
