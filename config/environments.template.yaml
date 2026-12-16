@@ -25,7 +25,7 @@ environments:
       url: "{{LB_URL}}"
       paths:                         # discovered from OHS routing on both web nodes
         workspace: "/workspace/"
-        hfm_web: "/hfmadf/"
+        hfm_web: "/hfmadf/faces/hfm.jspx"
         fr_web: "/hr/"
 
     nodes:
@@ -62,8 +62,9 @@ environments:
     url_probes:                      # per-node probes go straight to each web node's managed server, not via OHS
       scheme: http                   # managed servers' listen scheme (ASSUMED Q58)
       probes:                        # probe names as in rules.yaml checks.url_probe.degraded_after_seconds
+        # hfm_web: not "/hfmadf/" - its default page (index.jsp) always answers HTTP 500 (found on NONPROD, 16 Dec)
         workspace_login: { port: foundation, path: "/workspace/" }
-        hfm_web:         { port: hfm_web,    path: "/hfmadf/" }
+        hfm_web:         { port: hfm_web,    path: "/hfmadf/faces/hfm.jspx" }
         fr_web:          { port: fr_web,     path: "/hr/" }
 
     sql:                             # SQL Server health queries (A10: read-only login with VIEW SERVER STATE, msdb read)
@@ -133,7 +134,7 @@ environments:
     #   url: "{{NP_LB_URL}}"
     #   paths:
     #     workspace: "/workspace/"
-    #     hfm_web: "/hfmadf/"
+    #     hfm_web: "/hfmadf/faces/hfm.jspx"
     #     fr_web: "/hr/"
 
     nodes:
@@ -165,7 +166,7 @@ environments:
       scheme: http
       probes:
         workspace_login: { port: foundation, path: "/workspace/" }
-        hfm_web:         { port: hfm_web,    path: "/hfmadf/" }
+        hfm_web:         { port: hfm_web,    path: "/hfmadf/faces/hfm.jspx" }
         fr_web:          { port: fr_web,     path: "/hr/" }
 
     sql:                             # SQL Server health queries (A10: read-only login with VIEW SERVER STATE, msdb read)

@@ -63,7 +63,7 @@ class TestHealthy:
     def test_load_balancer_and_component_scores(self, envs, repo_rules):
         v = view(envs, repo_rules, snapshots(envs["PROD"], repo_rules))
         assert [(p.name, p.path, p.status) for p in v.load_balancer] == [
-            ("Foundation / Shared Services (Workspace)", "/workspace/", "up"), ("HFM Web", "/hfmadf/", "up"),
+            ("Foundation / Shared Services (Workspace)", "/workspace/", "up"), ("HFM Web", "/hfmadf/faces/hfm.jspx", "up"),
             ("Financial Reporting Web", "/hr/", "up")]
         assert {s.id: s.pct_text for s in v.component_scores}["epmhfm"] == "100%"
         assert v.lb_note == "Shown, not scored until Q57 is answered"
